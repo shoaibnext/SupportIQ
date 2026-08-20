@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SupportIQ</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <header class="sidebar__header">
+        <h1>SupportIQ</h1>
+        <p class="muted">RAG-powered support assistant</p>
+      </header>
+
+      <section class="upload">
+        <h2>Upload document</h2>
+        <form id="upload-form">
+          <label for="file">PDF file</label>
+          <input type="file" id="file" accept="application/pdf" required />
+          <label for="title">Title</label>
+          <input type="text" id="title" placeholder="e.g. Refund Policy" />
+          <button type="submit">Ingest</button>
+          <div id="upload-status" class="status" aria-live="polite"></div>
+        </form>
+      </section>
+
+      <section class="conversations">
+        <div class="section-head">
+          <h2>Conversations</h2>
+          <button id="new-conversation" title="New conversation" type="button">+</button>
+        </div>
+        <ul id="conversation-list" class="document-list"></ul>
+      </section>
+
+      <section class="documents">
+        <div class="section-head">
+          <h2>Documents</h2>
+          <span id="scope-hint" class="muted"></span>
+        </div>
+        <ul id="document-list" class="document-list"></ul>
+      </section>
+    </aside>
+
+    <main class="chat">
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <form id="chat-form" class="composer">
+        <input
+          id="chat-input"
+          type="text"
+          placeholder="Ask about your documents…"
+          autocomplete="off"
+          required
+        />
+        <button type="submit">Send</button>
+      </form>
+    </main>
+  </div>
+  <script src="/markdown.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

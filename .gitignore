@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+node_modules/
+dist/
+*.log
+.pytest_cache/
+.ruff_cache/
+
+# Local environment provisioning (Postgres installer + pgvector binaries)
+setup/
