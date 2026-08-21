@@ -8,14 +8,18 @@ from app.api import chat, conversations, documents
 from app.auth import require_api_key
 from app.config import get_settings
 from app.db import engine
+from app.logging_conf import RequestLoggingMiddleware, configure_logging
 
 settings = get_settings()
+configure_logging(settings.environment)
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="AI customer support platform with RAG, tools, and evaluation.",
 )
+
+app.add_middleware(RequestLoggingMiddleware)
 
 api_guard = [Depends(require_api_key)]
 app.include_router(chat.router, dependencies=api_guard)
