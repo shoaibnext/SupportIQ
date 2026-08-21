@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from pydantic import BaseModel
 
 from app.config import get_settings
+from app.runtime import get_active_provider
 
 
 class Message(BaseModel):
@@ -133,7 +134,7 @@ def get_llm_provider() -> LLMProvider:
     Providers are interchangeable through the LLMProvider interface, so the
     rest of the app never needs to know which backend is in use.
     """
-    provider_name = get_settings().llm_provider.lower()
+    provider_name = (get_active_provider() or get_settings().llm_provider).lower()
 
     if provider_name == "gemini":
         return GeminiProvider()

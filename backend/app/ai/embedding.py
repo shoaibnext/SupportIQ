@@ -6,6 +6,7 @@ import random
 from abc import ABC, abstractmethod
 
 from app.config import get_settings
+from app.runtime import get_active_provider
 
 
 class EmbeddingProvider(ABC):
@@ -97,7 +98,7 @@ def get_embedding_provider() -> EmbeddingProvider:
     Uses the same LLM_PROVIDER setting as chat generation so a single
     environment variable controls the whole stack.
     """
-    provider_name = get_settings().llm_provider.lower()
+    provider_name = (get_active_provider() or get_settings().llm_provider).lower()
 
     if provider_name == "gemini":
         return GeminiEmbeddingProvider()

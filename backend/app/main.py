@@ -4,7 +4,7 @@ from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api import chat, conversations, documents
+from app.api import cases, chat, conversations, documents, evaluations, provider, traces
 from app.auth import require_api_key
 from app.config import get_settings
 from app.db import engine
@@ -25,6 +25,10 @@ api_guard = [Depends(require_api_key)]
 app.include_router(chat.router, dependencies=api_guard)
 app.include_router(documents.router, dependencies=api_guard)
 app.include_router(conversations.router, dependencies=api_guard)
+app.include_router(cases.router, dependencies=api_guard)
+app.include_router(traces.router, dependencies=api_guard)
+app.include_router(evaluations.router, dependencies=api_guard)
+app.include_router(provider.router, dependencies=api_guard)
 
 
 @app.get("/health")

@@ -7,55 +7,117 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar">
-      <header class="sidebar__header">
-        <h1>SupportIQ</h1>
-        <p class="muted">RAG-powered support assistant</p>
-      </header>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand__mark">◆</span> SupportIQ
+        <span class="brand__tag">AI support engineering</span>
+      </div>
+      <div class="topbar__right">
+        <label class="provider">
+          Provider
+          <select id="provider-select">
+            <option value="mock">Mock</option>
+            <option value="ollama">Local</option>
+            <option value="gemini">Gemini</option>
+          </select>
+        </label>
+        <span id="system-status" class="status-dot status-dot--ok">● System Ready</span>
+      </div>
+    </header>
 
-      <section class="upload">
-        <h2>Upload document</h2>
-        <form id="upload-form">
-          <label for="file">PDF file</label>
-          <input type="file" id="file" accept="application/pdf" required />
-          <label for="title">Title</label>
-          <input type="text" id="title" placeholder="e.g. Refund Policy" />
-          <button type="submit">Ingest</button>
-          <div id="upload-status" class="status" aria-live="polite"></div>
-        </form>
-      </section>
+    <div class="body">
+      <nav class="nav">
+        <button class="nav__item active" data-view="cases">Cases</button>
+        <button class="nav__item" data-view="knowledge">Knowledge</button>
+        <button class="nav__item" data-view="evaluations">Evaluations</button>
+        <button class="nav__item" data-view="traces">Traces</button>
+      </nav>
 
-      <section class="conversations">
-        <div class="section-head">
-          <h2>Conversations</h2>
-          <button id="new-conversation" title="New conversation" type="button">+</button>
-        </div>
-        <ul id="conversation-list" class="document-list"></ul>
-      </section>
+      <main class="view">
+        <!-- CASES -->
+        <section id="view-cases" class="panel">
+          <div class="cases-layout">
+            <aside class="case-list">
+              <div class="section-head">
+                <h2>Cases</h2>
+                <span id="case-count" class="muted"></span>
+              </div>
+              <ul id="cases" class="case-items"></ul>
+            </aside>
 
-      <section class="documents">
-        <div class="section-head">
-          <h2>Documents</h2>
-          <span id="scope-hint" class="muted"></span>
-        </div>
-        <ul id="document-list" class="document-list"></ul>
-      </section>
-    </aside>
+            <div class="case-detail">
+              <div id="case-empty" class="empty">Select a case to begin.</div>
+              <div id="case-thread" class="hidden">
+                <div class="case-head" id="case-head"></div>
+                <div class="thread" id="thread"></div>
+                <form id="case-composer" class="composer">
+                  <input
+                    id="case-input"
+                    type="text"
+                    placeholder="Ask SupportIQ to draft a reply…"
+                    autocomplete="off"
+                    required
+                  />
+                  <button type="submit">Send</button>
+                </form>
+              </div>
+            </div>
+          </div>
+        </section>
 
-    <main class="chat">
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <form id="chat-form" class="composer">
-        <input
-          id="chat-input"
-          type="text"
-          placeholder="Ask about your documents…"
-          autocomplete="off"
-          required
-        />
-        <button type="submit">Send</button>
-      </form>
-    </main>
+        <!-- KNOWLEDGE -->
+        <section id="view-knowledge" class="panel hidden">
+          <div class="knowledge-layout">
+            <section class="upload card">
+              <h2>Upload document</h2>
+              <form id="upload-form">
+                <label for="file">PDF file</label>
+                <input type="file" id="file" accept="application/pdf" required />
+                <label for="title">Title</label>
+                <input type="text" id="title" placeholder="e.g. Refund Policy" />
+                <button type="submit">Ingest</button>
+                <div id="upload-status" class="status" aria-live="polite"></div>
+              </form>
+            </section>
+
+            <section class="documents card">
+              <div class="section-head">
+                <h2>Knowledge Base</h2>
+                <span id="doc-count" class="muted"></span>
+              </div>
+              <ul id="document-list" class="document-list"></ul>
+            </section>
+          </div>
+        </section>
+
+        <!-- EVALUATIONS -->
+        <section id="view-evaluations" class="panel hidden">
+          <div class="evaluations">
+            <div class="section-head">
+              <h2>Evaluation Dashboard</h2>
+              <button id="run-eval" type="button">Run Evaluation</button>
+            </div>
+            <div id="eval-status" class="status"></div>
+            <div id="eval-cards" class="eval-cards"></div>
+            <div id="eval-detail" class="eval-detail"></div>
+          </div>
+        </section>
+
+        <!-- TRACES -->
+        <section id="view-traces" class="panel hidden">
+          <div class="traces-layout">
+            <aside class="trace-list">
+              <div class="section-head"><h2>Traces</h2></div>
+              <ul id="trace-items" class="case-items"></ul>
+            </aside>
+            <div class="trace-detail" id="trace-detail">
+              <div class="empty">Select a trace to inspect the AI loop.</div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
   </div>
   <script src="/markdown.js"></script>
   <script src="/app.js"></script>

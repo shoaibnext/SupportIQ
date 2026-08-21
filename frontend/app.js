@@ -1,20 +1,9 @@
-﻿const messagesEl = document.getElementById("messages");
-const chatForm = document.getElementById("chat-form");
-const chatInput = document.getElementById("chat-input");
-const uploadForm = document.getElementById("upload-form");
-const uploadStatus = document.getElementById("upload-status");
-const docList = document.getElementById("document-list");
-const scopeHint = document.getElementById("scope-hint");
-const convList = document.getElementById("conversation-list");
-const newConvBtn = document.getElementById("new-conversation");
+﻿'use strict';
 
-let history = [];
-let currentConversationId = null;
-let scopedDocumentIds = [];
-let apiKey = localStorage.getItem("apiKey") || "";
+const apiKey = localStorage.getItem('apiKey') || '';
 
 function apiHeaders(extra = {}) {
-  if (apiKey) extra["Authorization"] = `Bearer ${apiKey}`;
+  if (apiKey) extra['Authorization'] = `Bearer ${apiKey}`;
   return extra;
 }
 
@@ -23,376 +12,486 @@ async function apiFetch(url, options = {}) {
   const resp = await fetch(url, options);
   if (resp.status === 401) {
     promptForApiKey();
-    throw new Error("Unauthorized. Enter the API key to continue.");
+    throw new Error('Unauthorized. Enter the API key to continue.');
   }
   return resp;
 }
 
 function promptForApiKey() {
-  const key = window.prompt("Enter API key:");
+  const key = window.prompt('Enter API key:');
   if (key === null) return;
   apiKey = key.trim();
-  localStorage.setItem("apiKey", apiKey);
+  localStorage.setItem('apiKey', apiKey);
+  loadCases();
   loadDocuments();
-  renderConversations();
 }
 
 async function ensureAuthConfigured() {
-  const health = await fetch("/health").then((r) => r.json());
+  const health = await fetch('/health').then((r) => r.json());
   if (health.auth_required && !apiKey) promptForApiKey();
 }
 
-function addMessage(role, text) {
-  const el = document.createElement("div");
-  el.className = `msg ${role}`;
-  const label = document.createElement("div");
-  label.className = "msg-label";
-  label.textContent = role === "user" ? "You" : "SupportIQ";
-  const body = document.createElement("div");
-  if (role === "assistant") {
-    body.innerHTML = renderMarkdown(text);
-  } else {
-    body.textContent = text;
-  }
-  el.append(label, body);
-  messagesEl.appendChild(el);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-  return el;
+function el(id) {
+  return document.getElementById(id);
 }
 
-function addSources(el, sources) {
-  if (!sources || !sources.length) return;
-  const wrap = document.createElement("div");
-  wrap.className = "sources";
-  const details = document.createElement("details");
-  details.open = false;
-  const summary = document.createElement("summary");
-  summary.textContent = `${sources.length} source(s)`;
-  details.appendChild(summary);
-  sources.forEach((s, i) => {
-    const div = document.createElement("div");
-    div.className = "source";
-    div.textContent = `[${i + 1}] (p.${s.page_number}) score ${s.score.toFixed(2)}: ${s.content}`;
-    details.appendChild(div);
+function setView(name) {
+  document.querySelectorAll('.nav__item').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === name);
   });
-  wrap.appendChild(details);
-  el.appendChild(wrap);
-}
-
-async function sendChat(message, onToken) {
-  const resp = await apiFetch("/api/chat/stream", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message,
-      history,
-      top_k: 5,
-      conversation_id: currentConversationId,
-      document_ids: scopedDocumentIds.length ? scopedDocumentIds : null,
-    }),
+  document.querySelectorAll('.panel').forEach((p) => {
+    p.classList.toggle('hidden', p.id !== `view-${name}`);
   });
-  if (!resp.ok) {
-    let detail = `HTTP ${resp.status}`;
-    try {
-      detail = (await resp.json()).detail || detail;
-    } catch (_) {}
-    throw new Error(detail);
-  }
-
-  let sources = [];
-  let reply = "";
-
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let event = "";
-  let data = "";
-
-  const flushEvent = () => {
-    if (event === "sources") {
-      sources = JSON.parse(data).sources || [];
-    } else if (event === "token") {
-      reply += JSON.parse(data).text;
-      onToken && onToken(reply);
-    } else if (event === "error") {
-      const err = new Error(JSON.parse(data).message);
-      err.providerError = true;
-      throw err;
-    } else if (event === "done") {
-      return JSON.parse(data);
-    }
-    return null;
-  };
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) {
-      if (line === "") {
-        const meta = flushEvent();
-        if (meta) return { reply, sources, meta };
-        event = "";
-        data = "";
-      } else if (line.startsWith("event:")) {
-        event = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        data += line.slice(5).trim();
-      }
-    }
-  }
-  if (event && data) {
-    const meta = flushEvent();
-    if (meta) return { reply, sources, meta };
-  }
-  return { reply, sources, meta: null };
+  if (name === 'evaluations') loadBenchmarks();
+  if (name === 'traces') loadTraces();
 }
 
-chatForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const message = chatInput.value.trim();
-  if (!message) return;
+/* ---------------- Cases ---------------- */
 
-  addMessage("user", message);
-  chatInput.value = "";
-  chatInput.disabled = true;
-  const pending = addMessage("assistant", "");
-  pending.classList.add("typing");
+let currentCaseId = null;
 
-  const bodyEl = pending.querySelector("div:last-child");
-  let sources = [];
-  let reply = "";
-
+async function loadCases() {
   try {
-    if (!currentConversationId) {
-      const created = await apiFetch("/api/conversations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      }).then((r) => r.json());
-      currentConversationId = created.id;
-      renderConversations();
-    }
-    const result = await sendChat(message, (text) => {
-      bodyEl.innerHTML = renderMarkdown(text);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+    const resp = await apiFetch('/api/cases');
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const cases = await resp.json();
+    const list = el('cases');
+    list.innerHTML = '';
+    el('case-count').textContent = `${cases.length} open`;
+    cases.forEach((c) => {
+      const li = document.createElement('li');
+      li.className = 'case-item';
+      li.innerHTML = `
+        <div class="case-item__id">#${c.id} <span class="case-item__status">${c.status}</span></div>
+        <div class="case-item__customer">${escapeHtml(c.customer)}</div>
+        <div class="case-item__issue">${escapeHtml(c.issue)} · ${escapeHtml(c.product)}</div>
+        <div class="case-item__preview muted">${escapeHtml(c.preview)}</div>`;
+      li.addEventListener('click', () => {
+        document.querySelectorAll('.case-item').forEach((x) => x.classList.remove('active'));
+        li.classList.add('active');
+        selectCase(c.id);
+      });
+      list.appendChild(li);
     });
-    sources = result.sources;
-    reply = result.reply;
   } catch (err) {
-    const hint =
-      err && err.name === "TypeError"
-        ? ". Is the backend running?"
-        : "";
-    reply = `Error: ${err.message}${hint}`;
-  } finally {
-    pending.classList.remove("typing");
-    bodyEl.innerHTML = renderMarkdown(reply);
-    addSources(pending, sources);
-    if (reply && !reply.startsWith("Error")) {
-      history.push({ role: "user", content: message });
-      history.push({ role: "assistant", content: reply });
-    }
-    chatInput.disabled = false;
-    chatInput.focus();
+    el('cases').innerHTML = `<li class="status error">Error: ${escapeHtml(err.message)}</li>`;
   }
-});
+}
 
-uploadForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const file = document.getElementById("file").files[0];
-  if (!file) return;
-
-  uploadStatus.textContent = "Ingestingâ€¦";
-  uploadStatus.className = "status";
-  const formData = new FormData();
-  formData.append("file", file);
-  const title = document.getElementById("title").value.trim();
-  if (title) formData.append("title", title);
-
+async function selectCase(id) {
+  currentCaseId = id;
   try {
-    const resp = await apiFetch("/api/documents/upload", { method: "POST", body: formData });
+    const resp = await apiFetch(`/api/cases/${id}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
-    uploadStatus.textContent = `Ingesting ${data.filename}â€¦`;
-    uploadForm.reset();
-
-    const poll = setInterval(async () => {
-      try {
-        const d = await apiFetch(`/api/documents/${data.document_id}`).then((r) => r.json());
-        if (d.status === "ready") {
-          clearInterval(poll);
-          uploadStatus.textContent = `Ingested: ${d.chunk_count} chunk(s)`;
-          uploadStatus.className = "status";
-          loadDocuments();
-        } else if (d.status === "failed") {
-          clearInterval(poll);
-          uploadStatus.textContent = `Failed: ${d.error_message || "unknown error"}`;
-          uploadStatus.className = "status error";
-          loadDocuments();
-        }
-      } catch (err) {
-        clearInterval(poll);
-        uploadStatus.textContent = `Error: ${err.message}`;
-        uploadStatus.className = "status error";
-      }
-    }, 1000);
+    el('case-empty').classList.add('hidden');
+    el('case-thread').classList.remove('hidden');
+    el('case-head').innerHTML = `
+      <div class="case-head__title">Case #${data.id}</div>
+      <div class="case-head__meta">
+        <span><b>Customer</b> ${escapeHtml(data.customer)}</span>
+        <span><b>Product</b> ${escapeHtml(data.product)}</span>
+        <span><b>Issue</b> ${escapeHtml(data.issue)}</span>
+        <span class="case-item__status">${data.status}</span>
+      </div>`;
+    renderThread(data.messages);
   } catch (err) {
-    uploadStatus.textContent = `Error: ${err.message}`;
-    uploadStatus.className = "status error";
+    el('thread').innerHTML = `<div class="status error">Error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderThread(messages) {
+  const thread = el('thread');
+  thread.innerHTML = '';
+  messages.forEach((m) => {
+    const isUser = m.role === 'user';
+    const wrap = document.createElement('div');
+    wrap.className = `bubble ${isUser ? 'bubble--customer' : 'bubble--assistant'}`;
+    const label = document.createElement('div');
+    label.className = 'bubble__label';
+    label.textContent = isUser ? 'Customer' : 'SupportIQ';
+    const body = document.createElement('div');
+    body.className = 'bubble__body';
+    body.innerHTML = renderMarkdown(m.content || '');
+    wrap.append(label, body);
+
+    if (!isUser && m.meta) {
+      wrap.appendChild(renderAssistantMeta(m.meta));
+    }
+    thread.appendChild(wrap);
+  });
+  thread.scrollTop = thread.scrollHeight;
+}
+
+function renderAssistantMeta(meta) {
+  const box = document.createElement('div');
+  box.className = 'assistant-meta';
+
+  if (meta.tool) {
+    const tool = document.createElement('div');
+    tool.className = 'tool-call';
+    tool.innerHTML = `
+      <div class="tool-call__head">✓ ${escapeHtml(meta.tool.name)} ·
+        ${meta.tool.execution_ms} ms</div>
+      <div class="tool-call__args">ticket_id: ${escapeHtml(meta.tool.arguments.ticket_id)}</div>
+      <div class="tool-call__result">${escapeHtml(meta.tool.result)}</div>`;
+    box.appendChild(tool);
+  }
+
+  if (meta.sources && meta.sources.length) {
+    const src = document.createElement('details');
+    src.className = 'sources';
+    src.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = `Sources (${meta.sources.length})`;
+    src.appendChild(summary);
+    meta.sources.forEach((s) => {
+      const d = document.createElement('div');
+      d.className = 'source';
+      d.innerHTML = `<b>${escapeHtml(s.document_title)}</b> · p.${s.page_number} ·
+        score ${s.score.toFixed(2)}<div class="source__text">${escapeHtml(s.content)}</div>`;
+      src.appendChild(d);
+    });
+    box.appendChild(src);
+  }
+
+  const conf = document.createElement('div');
+  const level = meta.confidence >= 0.6 ? 'high' : 'low';
+  conf.className = `confidence confidence--${level}`;
+  conf.textContent = `Confidence: ${level === 'high' ? 'High' : 'Low'} (${meta.confidence.toFixed(2)})`;
+  box.appendChild(conf);
+
+  if (meta.escalate) {
+    const esc = document.createElement('div');
+    esc.className = 'escalate';
+    esc.textContent = '⚠ Insufficient evidence — recommend escalating to a support agent.';
+    box.appendChild(esc);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'msg-actions';
+  actions.innerHTML = `<button type="button">Send Reply</button><button type="button" class="ghost">Escalate</button>`;
+  box.appendChild(actions);
+
+  return box;
+}
+
+el('case-composer').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = el('case-input');
+  const message = input.value.trim();
+  if (!message || !currentCaseId) return;
+
+  const messages = JSON.parse(JSON.stringify(currentCaseMessages));
+  renderThread([...messages, { role: 'user', content: message }]);
+  input.value = '';
+  input.disabled = true;
+
+  const pending = appendPending('SupportIQ');
+  try {
+    const resp = await apiFetch(`/api/cases/${currentCaseId}/assistant`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message,
+        history: messages.map((m) => ({ role: m.role, content: m.content })),
+      }),
+    });
+    if (!resp.ok) {
+      const detail = (await resp.json().catch(() => ({}))).detail || `HTTP ${resp.status}`;
+      throw new Error(detail);
+    }
+    const data = await resp.json();
+    messages.push({ role: 'user', content: message });
+    messages.push({ role: 'assistant', content: data.reply, meta: data });
+    currentCaseMessages = messages;
+    renderThread(messages);
+  } catch (err) {
+    pending.body.innerHTML = `<span class="status error">Error: ${escapeHtml(err.message)}</span>`;
+  } finally {
+    input.disabled = false;
+    input.focus();
   }
 });
+
+let currentCaseMessages = [];
+
+function appendPending(labelText) {
+  const thread = el('thread');
+  const wrap = document.createElement('div');
+  wrap.className = 'bubble bubble--assistant typing';
+  const label = document.createElement('div');
+  label.className = 'bubble__label';
+  label.textContent = labelText;
+  const body = document.createElement('div');
+  body.className = 'bubble__body';
+  body.textContent = 'Analyzing…';
+  wrap.append(label, body);
+  thread.appendChild(wrap);
+  thread.scrollTop = thread.scrollHeight;
+  return { body };
+}
+
+/* ---------------- Knowledge ---------------- */
+
+let scopedDocumentIds = [];
 
 async function loadDocuments() {
   try {
-    const resp = await apiFetch("/api/documents");
+    const resp = await apiFetch('/api/documents');
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    docList.innerHTML = "";
+    const list = el('document-list');
+    list.innerHTML = '';
+    el('doc-count').textContent = `${data.documents.length} docs`;
     if (!data.documents.length) {
-      const li = document.createElement("li");
-      li.textContent = "No documents yet";
-      li.className = "muted";
-      docList.appendChild(li);
+      list.innerHTML = '<li class="muted">No documents yet</li>';
       return;
     }
     data.documents.forEach((doc) => {
-      const li = document.createElement("li");
-
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.title = "Scope chat to this document";
-      check.checked = scopedDocumentIds.includes(doc.id);
-      check.addEventListener("change", () => {
-        if (check.checked) {
-          scopedDocumentIds.push(doc.id);
-        } else {
-          scopedDocumentIds = scopedDocumentIds.filter((id) => id !== doc.id);
-        }
-        updateScopeHint();
+      const li = document.createElement('li');
+      const title = document.createElement('div');
+      title.className = 'doc-title';
+      title.textContent = `${doc.title} — ${doc.chunk_count} chunks (${doc.status})`;
+      const del = document.createElement('button');
+      del.className = 'delete';
+      del.textContent = '✕';
+      del.addEventListener('click', async () => {
+        await apiFetch(`/api/documents/${doc.id}`, { method: 'DELETE' });
+        loadDocuments();
       });
-
-      const info = document.createElement("div");
-      info.style.flex = "1";
-      const title = document.createElement("div");
-      title.className = "doc-title";
-      title.textContent = doc.title;
-      title.title = doc.title;
-      const meta = document.createElement("div");
-      meta.className = "doc-meta";
-      meta.textContent = `${doc.chunk_count} chunk(s) Â· ${doc.status}`;
-      info.append(title, meta);
-
-      const del = document.createElement("button");
-      del.className = "delete";
-      del.textContent = "âœ•";
-      del.title = "Delete document";
-      del.addEventListener("click", async () => {
-        const resp = await apiFetch(`/api/documents/${doc.id}`, { method: "DELETE" });
-        if (resp.ok) {
-          scopedDocumentIds = scopedDocumentIds.filter((id) => id !== doc.id);
-          updateScopeHint();
-          loadDocuments();
-        }
-      });
-
-      li.append(check, info, del);
-      docList.appendChild(li);
+      li.append(title, del);
+      list.appendChild(li);
     });
-    updateScopeHint();
   } catch (err) {
-    const li = document.createElement("li");
-    li.textContent = `Error: ${err.message}`;
-    li.className = "status error";
-    docList.appendChild(li);
+    el('document-list').innerHTML = `<li class="status error">Error: ${escapeHtml(err.message)}</li>`;
   }
 }
 
-function updateScopeHint() {
-  scopeHint.textContent = scopedDocumentIds.length
-    ? `${scopedDocumentIds.length} scoped`
-    : "all docs";
-}
-
-function clearMessages() {
-  messagesEl.innerHTML = "";
-  history = [];
-}
-
-async function newConversation() {
-  currentConversationId = null;
-  clearMessages();
-  chatInput.disabled = false;
-  chatInput.focus();
-  renderConversations();
-}
-
-async function loadConversation(id) {
-  const resp = await apiFetch(`/api/conversations/${id}`);
-  if (!resp.ok) return;
-  const data = await resp.json();
-  currentConversationId = id;
-  clearMessages();
-  data.messages.forEach((m) => addMessage(m.role === "assistant" ? "assistant" : "user", m.content));
-  history = data.messages.map((m) => ({ role: m.role, content: m.content }));
-  renderConversations();
-}
-
-async function renderConversations() {
+el('upload-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = el('file').files[0];
+  if (!file) return;
+  el('upload-status').textContent = 'Ingesting…';
+  el('upload-status').className = 'status';
+  const formData = new FormData();
+  formData.append('file', file);
+  const title = el('title').value.trim();
+  if (title) formData.append('title', title);
   try {
-    const resp = await apiFetch("/api/conversations");
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const resp = await apiFetch('/api/documents/upload', { method: 'POST', body: formData });
     const data = await resp.json();
-    convList.innerHTML = "";
-    if (!data.length) {
-      const li = document.createElement("li");
-      li.textContent = "No conversations yet";
-      li.className = "muted";
-      convList.appendChild(li);
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    el('upload-status').textContent = `Ingesting ${data.filename}…`;
+    el('upload-form').reset();
+    const poll = setInterval(async () => {
+      const d = await apiFetch(`/api/documents/${data.document_id}`).then((r) => r.json());
+      if (d.status === 'ready') {
+        clearInterval(poll);
+        el('upload-status').textContent = `Ingested: ${d.chunk_count} chunk(s)`;
+        loadDocuments();
+      } else if (d.status === 'failed') {
+        clearInterval(poll);
+        el('upload-status').textContent = `Failed: ${d.error_message || 'unknown'}`;
+        el('upload-status').className = 'status error';
+      }
+    }, 1000);
+  } catch (err) {
+    el('upload-status').textContent = `Error: ${err.message}`;
+    el('upload-status').className = 'status error';
+  }
+});
+
+/* ---------------- Evaluations ---------------- */
+
+async function loadBenchmarks() {
+  try {
+    const resp = await apiFetch('/api/evaluations/benchmarks');
+    const data = await resp.json();
+    if (!data) {
+      el('eval-status').textContent = 'No evaluation run yet. Click "Run Evaluation".';
+      el('eval-cards').innerHTML = '';
+      el('eval-detail').innerHTML = '';
       return;
     }
-    data.forEach((conv) => {
-      const li = document.createElement("li");
-      if (conv.id === currentConversationId) li.classList.add("active");
-      const title = document.createElement("div");
-      title.className = "doc-title";
-      title.textContent = conv.title;
-      title.title = conv.title;
-      const meta = document.createElement("div");
-      meta.className = "doc-meta";
-      meta.textContent = `${conv.message_count} message(s)`;
-      const del = document.createElement("button");
-      del.className = "delete";
-      del.textContent = "âœ•";
-      del.title = "Delete conversation";
-      del.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        await apiFetch(`/api/conversations/${conv.id}`, { method: "DELETE" });
-        if (currentConversationId === conv.id) {
-          currentConversationId = null;
-          clearMessages();
-        }
-        renderConversations();
-      });
-      li.append(title, meta, del);
-      li.addEventListener("click", () => loadConversation(conv.id));
-      convList.appendChild(li);
-    });
+    renderEvaluation(data);
   } catch (err) {
-    const li = document.createElement("li");
-    li.textContent = `Error: ${err.message}`;
-    li.className = "status error";
-    convList.appendChild(li);
+    el('eval-status').textContent = `Error: ${err.message}`;
   }
 }
 
-newConvBtn.addEventListener("click", newConversation);
+async function runEvaluation() {
+  el('eval-status').textContent = 'Running evaluation…';
+  el('run-eval').disabled = true;
+  try {
+    const resp = await apiFetch('/api/evaluations/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ top_k: 5 }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+    renderEvaluation(data);
+    el('eval-status').textContent = `Run complete · ${data.run_at}`;
+  } catch (err) {
+    el('eval-status').textContent = `Error: ${err.message}`;
+  } finally {
+    el('run-eval').disabled = false;
+  }
+}
+
+function renderEvaluation(data) {
+  const cards = [
+    ['Retrieval Recall', `${data.retrieval_recall_pct}%`],
+    ['Groundedness', `${data.grounded_pct}%`],
+    ['Task Success', `${data.task_success_pct}%`],
+    ['Tool Correctness', `${data.tool_correctness_pct}%`],
+    ['P50 Latency', `${data.p50_latency_ms} ms`],
+    ['P95 Latency', `${data.p95_latency_ms} ms`],
+  ];
+  el('eval-cards').innerHTML = cards
+    .map(
+      (c) => `<div class="eval-card"><div class="eval-card__value">${c[1]}</div>
+        <div class="eval-card__label">${c[0]}</div></div>`
+    )
+    .join('');
+
+  el('eval-detail').innerHTML = `
+    <h3>Per-case detail (${data.cases} questions)</h3>
+    <table class="eval-table">
+      <thead><tr><th>Question</th><th>Hit</th><th>Top score</th><th>Answer F1</th><th>Latency</th></tr></thead>
+      <tbody>
+        ${data.detail
+          .map(
+            (d) => `<tr><td>${escapeHtml(d.question)}</td>
+              <td>${d.hit ? '✓' : '✗'}</td>
+              <td>${d.top_score.toFixed(2)}</td>
+              <td>${d.answer_f1.toFixed(2)}</td>
+              <td>${d.latency_ms} ms</td></tr>`
+          )
+          .join('')}
+      </tbody>
+    </table>`;
+}
+
+el('run-eval').addEventListener('click', runEvaluation);
+
+/* ---------------- Traces ---------------- */
+
+let currentTraceId = null;
+
+async function loadTraces() {
+  try {
+    const resp = await apiFetch('/api/traces');
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const traces = await resp.json();
+    const list = el('trace-items');
+    list.innerHTML = '';
+    if (!traces.length) {
+      list.innerHTML = '<li class="muted">No traces yet</li>';
+      return;
+    }
+    traces.forEach((t) => {
+      const li = document.createElement('li');
+      li.className = 'case-item';
+      li.innerHTML = `
+        <div class="case-item__id">${t.id}
+          <span class="case-item__status case-item__status--${t.result}">${t.result}</span></div>
+        <div class="case-item__preview muted">${escapeHtml(t.question || '')}</div>
+        <div class="case-item__issue">${t.provider} · ${t.total_ms} ms</div>`;
+      li.addEventListener('click', () => selectTrace(t.id));
+      list.appendChild(li);
+    });
+  } catch (err) {
+    el('trace-items').innerHTML = `<li class="status error">Error: ${escapeHtml(err.message)}</li>`;
+  }
+}
+
+async function selectTrace(id) {
+  currentTraceId = id;
+  try {
+    const resp = await apiFetch(`/api/traces/${id}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const t = await resp.json();
+    const steps = [
+      ['Request', t.request_ms],
+      ['Retrieval', t.retrieval_ms],
+      ['LLM', t.llm_ms],
+      ['Tool', t.tool ? t.tool.execution_ms : 0],
+      ['Response', t.response_ms],
+    ];
+    const chunks = (t.chunks || [])
+      .map(
+        (c, i) => `<li><b>${escapeHtml(c.document_title)}</b> · p.${c.page_number} ·
+          score ${c.score.toFixed(2)}</li>`
+      )
+      .join('');
+    el('trace-detail').innerHTML = `
+      <div class="trace-head">
+        <div class="case-item__id">${t.id}</div>
+        <div class="case-item__status case-item__status--${t.result}">${t.result}</div>
+      </div>
+      <div class="trace-meta">${t.provider} · ${t.model} · ${t.total_ms} ms total</div>
+      <h3>Timeline</h3>
+      <div class="trace-steps">
+        ${steps
+          .map((s) => `<div class="trace-step"><span>${s[0]}</span><b>${s[1]} ms</b></div>`)
+          .join('')}
+      </div>
+      ${t.tool ? `<h3>Tool call</h3><div class="tool-call">
+        <div class="tool-call__head">✓ ${escapeHtml(t.tool.name)}</div>
+        <div class="tool-call__result">${escapeHtml(t.tool.result)}</div></div>` : ''}
+      <h3>Retrieved context (${t.chunks ? t.chunks.length : 0})</h3>
+      <ul class="trace-chunks">${chunks || '<li class="muted">No chunks retrieved</li>'}</ul>
+      <h3>Answer</h3>
+      <div class="bubble__body">${renderMarkdown(t.answer || '')}</div>`;
+  } catch (err) {
+    el('trace-detail').innerHTML = `<div class="status error">Error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+/* ---------------- Provider ---------------- */
+
+async function loadProvider() {
+  try {
+    const resp = await apiFetch('/api/provider');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    el('provider-select').value = data.provider;
+  } catch (_) {}
+}
+
+el('provider-select').addEventListener('change', async (e) => {
+  try {
+    const resp = await apiFetch('/api/provider', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: e.target.value }),
+    });
+    if (!resp.ok) throw new Error('switch failed');
+    el('system-status').textContent = `● ${e.target.value} active`;
+  } catch (err) {
+    el('system-status').textContent = '● switch error';
+  }
+});
+
+/* ---------------- Utils ---------------- */
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+document.querySelectorAll('.nav__item').forEach((b) => {
+  b.addEventListener('click', () => setView(b.dataset.view));
+});
 
 (async () => {
   await ensureAuthConfigured();
-  renderConversations();
+  await loadProvider();
+  loadCases();
   loadDocuments();
 })();
-
